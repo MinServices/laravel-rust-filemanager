@@ -1,0 +1,11 @@
+/target
+/Cargo.lock
+/docs/port/
+.env
+.env.*
+*.sqlite
+*.sqlite3
+*.db
+*.pem
+*.key
+.DS_Store

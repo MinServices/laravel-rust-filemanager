@@ -1,0 +1,53 @@
+[package]
+name = "laravel-rust-filemanager"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Backend file manager package for Laravel for Rust (laravel-rust) with ACL, events, image thumbnails, zip archives, and optional database metadata."
+license = "MIT OR Apache-2.0"
+authors = ["MinServices"]
+readme = "README.md"
+repository = "https://github.com/MinServices/laravel-rust-filemanager"
+documentation = "https://docs.rs/laravel-rust-filemanager"
+keywords = ["laravel", "laravel-rust", "filemanager", "storage", "acl"]
+categories = ["web-programming", "web-programming::http-server"]
+exclude = [
+    "docs/port/**",
+    ".github/**",
+    "Cargo.lock",
+    ".env*",
+    "*.sqlite*",
+    "*.db",
+    "*.pem",
+    "*.key",
+]
+
+[features]
+default = ["image", "zip"]
+image = ["dep:image"]
+zip = ["dep:zip"]
+database = ["laravel-rust/database"]
+sqlite = ["database", "laravel-rust/database-sqlite"]
+postgres = ["database", "laravel-rust/database-postgres"]
+mysql = ["database", "laravel-rust/database-mysql"]
+s3 = ["laravel-rust/s3"]
+
+[package.metadata.docs.rs]
+features = ["image", "zip", "sqlite", "s3"]
+
+[dependencies]
+async-trait = "0.1"
+futures-util = "0.3"
+laravel-rust = { version = "0.1.4", default-features = false }
+mime_guess = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+tracing = "0.1"
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+zip = { version = "9", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1.4", default-features = false, features = ["database-sqlite"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
