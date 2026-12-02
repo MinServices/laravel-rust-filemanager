@@ -100,43 +100,32 @@ fn compile_tokens(pattern: &str) -> Vec<Token> {
     let mut i = 0usize;
 
     while i < chars.len() {
-        match chars[i] {
-            '*' => {
-                if !matches!(tokens.last(), Some(Token::Star)) {
-                    tokens.push(Token::Star);
-                }
-                i += 1;
-            }
-            '?' => {
-                tokens.push(Token::AnyChar);
-                i += 1;
-            }
-            '\\' => {
-                if i + 1 < chars.len() {
-                    tokens.push(Token::Literal(chars[i + 1]));
-                    i += 2;
-                } else {
-                    tokens.push(Token::Literal('\\'));
-                    i += 1;
-                }
-            }
-            '[' => {
-                if let Some((token, next_i)) = parse_class(&chars, i) {
-                    tokens.push(token);
-                    i = next_i;
-                } else {
-                    tokens.push(Token::Literal('['));
-                    i += 1;
-                }
-            }
-            other => {
-                tokens.push(Token::Literal(other));
-                i += 1;
-            }
+        let last_was_star = matches!(tokens.last(), Some(Token::Star));
+        let (token, next_i) = next_pattern_token(&chars, i, last_was_star);
+        if let Some(tok) = token {
+            tokens.push(tok);
         }
+        i = next_i;
     }
 
     tokens
+}
+
+fn next_pattern_token(chars: &[char], i: usize, last_was_star: bool) -> (Option<Token>, usize) {
+    match chars[i] {
+        '*' => {
+            let tok = (!last_was_star).then_some(Token::Star);
+            (tok, i + 1)
+        }
+        '?' => (Some(Token::AnyChar), i + 1),
+        '\\' if i + 1 < chars.len() => (Some(Token::Literal(chars[i + 1])), i + 2),
+        '\\' => (Some(Token::Literal('\\')), i + 1),
+        '[' => match parse_class(chars, i) {
+            Some((token, next_i)) => (Some(token), next_i),
+            None => (Some(Token::Literal('[')), i + 1),
+        },
+        other => (Some(Token::Literal(other)), i + 1),
+    }
 }
 
 fn parse_class(chars: &[char], start: usize) -> Option<(Token, usize)> {
@@ -186,43 +175,5 @@ fn parse_class(chars: &[char], start: usize) -> Option<(Token, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{wildcard_match, wildcard_match_case_insensitive};
-
-    #[test]
-    fn matches_posix_fnmatch_semantics() {
-        assert!(wildcard_match("*", ""));
-        assert!(wildcard_match("*", "docs/nested/report.pdf"));
-        assert!(wildcard_match("docs/*", "docs/nested/report.pdf"));
-        assert!(!wildcard_match("docs/*", "other/report.pdf"));
-        assert!(wildcard_match("file-?.txt", "file-a.txt"));
-        assert!(!wildcard_match("file-?.txt", "file-ab.txt"));
-        assert!(wildcard_match("img-[0-9][0-9].png", "img-42.png"));
-        assert!(!wildcard_match("img-[0-9][0-9].png", "img-a2.png"));
-        assert!(wildcard_match("doc-[!0-9].txt", "doc-x.txt"));
-        assert!(!wildcard_match("doc-[!0-9].txt", "doc-5.txt"));
-        assert!(wildcard_match(r"literal-\*.txt", "literal-*.txt"));
-        assert!(!wildcard_match(r"literal-\*.txt", "literal-abc.txt"));
-    }
-
-    #[test]
-    fn matches_case_insensitively() {
-        assert!(wildcard_match_case_insensitive(
-            "secret/*",
-            "SECRET/Key.TXT"
-        ));
-        assert!(wildcard_match_case_insensitive(
-            "docs/Report-[A-Z].pdf",
-            "DOCS/report-x.PDF"
-        ));
-        assert!(wildcard_match_case_insensitive("café/*", "CAFÉ/Résumé.txt"));
-        assert!(!wildcard_match_case_insensitive("secret/*", "public/a.txt"));
-    }
-
-    #[test]
-    fn worst_case_stars_finish_fast() {
-        let pattern = "a*b*c*d*e*f*g*h*i*j*k*";
-        let input = "a".repeat(256) + "x";
-        assert!(!wildcard_match(pattern, &input));
-    }
-}
+#[path = "tests_matcher.rs"]
+mod tests;

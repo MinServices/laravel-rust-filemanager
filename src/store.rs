@@ -305,18 +305,7 @@ impl FileMetadataStore for DbMetadataStore {
             }
 
             if is_dir {
-                for row in &rows {
-                    if let Some(rest) = row.path.strip_prefix(&old_prefix) {
-                        let target_path = format!("{new_prefix}{rest}");
-                        db::table(table.as_str())
-                            .filter(col("id").eq(row.id))
-                            .update(values! {
-                                path: target_path.as_str(),
-                                updated_at: now.clone(),
-                            })
-                            .await?;
-                    }
-                }
+                update_renamed_dir_children(&table, &rows, &old_prefix, &new_prefix, &now).await?;
             }
 
             Ok(())
@@ -326,4 +315,30 @@ impl FileMetadataStore for DbMetadataStore {
 
         Ok(())
     }
+}
+
+#[cfg(feature = "database")]
+async fn update_renamed_dir_children(
+    table: &str,
+    rows: &[FileSystemIdPathRow],
+    old_prefix: &str,
+    new_prefix: &str,
+    now: &laravel::time::ZonedDateTime,
+) -> Result<(), laravel::Error> {
+    use laravel::db::{self, col, values};
+
+    for row in rows {
+        let Some(rest) = row.path.strip_prefix(old_prefix) else {
+            continue;
+        };
+        let target_path = format!("{new_prefix}{rest}");
+        db::table(table)
+            .filter(col("id").eq(row.id))
+            .update(values! {
+                path: target_path.as_str(),
+                updated_at: now.clone(),
+            })
+            .await?;
+    }
+    Ok(())
 }

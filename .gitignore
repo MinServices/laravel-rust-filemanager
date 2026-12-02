@@ -1,6 +1,7 @@
 /target
 /Cargo.lock
 /docs/port/
+/AGENTS.md
 .env
 .env.*
 *.sqlite

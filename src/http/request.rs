@@ -411,7 +411,7 @@ pub async fn extract_presigned_url_input(request: &Request) -> FmResult<Presigne
 pub async fn extract_upload_target_names(
     request: &Request,
 ) -> FmResult<(String, Option<String>, Vec<String>)> {
-    match request.validate::<UploadManyInput>().await {
+    let first_err = match request.validate::<UploadManyInput>().await {
         Ok(many) => {
             let mut names: Vec<String> = many
                 .files
@@ -421,60 +421,62 @@ pub async fn extract_upload_target_names(
             if let Some(single) = many.file {
                 names.push(single.client_name().to_owned());
             }
-            Ok((many.disk, many.path, names))
+            return Ok((many.disk, many.path, names));
         }
-        Err(first_err) => match request.validate::<UploadSingleFilesInput>().await {
-            Ok(single_form) => {
-                let mut names = Vec::new();
-                if let Some(f) = single_form.files {
-                    names.push(f.client_name().to_owned());
-                }
-                if let Some(f) = single_form.file {
-                    names.push(f.client_name().to_owned());
-                }
-                Ok((single_form.disk, single_form.path, names))
-            }
-            Err(_) => Err(FileManagerError::from(first_err)),
-        },
+        Err(err) => err,
+    };
+
+    let single_form = request
+        .validate::<UploadSingleFilesInput>()
+        .await
+        .map_err(|_| FileManagerError::from(first_err))?;
+    let mut names = Vec::new();
+    if let Some(f) = single_form.files {
+        names.push(f.client_name().to_owned());
     }
+    if let Some(f) = single_form.file {
+        names.push(f.client_name().to_owned());
+    }
+    Ok((single_form.disk, single_form.path, names))
 }
 
 /// Extracts multipart upload batch supporting `files[]`, `files`, and `file` field conventions.
 pub async fn extract_upload_batch(request: &Request) -> FmResult<ParsedUpload> {
-    match request.validate::<UploadManyInput>().await {
+    let first_err = match request.validate::<UploadManyInput>().await {
         Ok(many) => {
             let mut uploads = many.files;
             if let Some(single) = many.file {
                 uploads.push(single);
             }
             let payloads = read_uploaded_files(uploads).await?;
-            Ok(ParsedUpload {
+            return Ok(ParsedUpload {
                 disk: many.disk,
                 path: many.path,
                 overwrite: many.overwrite,
                 payloads,
-            })
+            });
         }
-        Err(first_err) => match request.validate::<UploadSingleFilesInput>().await {
-            Ok(single_form) => {
-                let mut uploads = Vec::new();
-                if let Some(f) = single_form.files {
-                    uploads.push(f);
-                }
-                if let Some(f) = single_form.file {
-                    uploads.push(f);
-                }
-                let payloads = read_uploaded_files(uploads).await?;
-                Ok(ParsedUpload {
-                    disk: single_form.disk,
-                    path: single_form.path,
-                    overwrite: single_form.overwrite,
-                    payloads,
-                })
-            }
-            Err(_) => Err(FileManagerError::from(first_err)),
-        },
+        Err(err) => err,
+    };
+
+    let single_form = request
+        .validate::<UploadSingleFilesInput>()
+        .await
+        .map_err(|_| FileManagerError::from(first_err))?;
+    let mut uploads = Vec::new();
+    if let Some(f) = single_form.files {
+        uploads.push(f);
     }
+    if let Some(f) = single_form.file {
+        uploads.push(f);
+    }
+    let payloads = read_uploaded_files(uploads).await?;
+    Ok(ParsedUpload {
+        disk: single_form.disk,
+        path: single_form.path,
+        overwrite: single_form.overwrite,
+        payloads,
+    })
 }
 
 /// Converts an [`UploadedFile`] into an [`UploadPayload`].

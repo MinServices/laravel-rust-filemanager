@@ -297,81 +297,36 @@ impl TransferService {
             let (subdirs_raw, subfiles_raw) =
                 collect_directory_tree(&src_disk, &src_dir, max_listing).await?;
             let prefix = format!("{}/", src_dir.trim_matches('/'));
+            let dir_ctx = DirPlanContext {
+                clean_src_disk,
+                clean_dst_disk,
+                dst_disk: &dst_disk,
+                dst_dir: &dst_dir,
+                prefix: &prefix,
+                op: clipboard.operation,
+                overwrite,
+                show_hidden,
+                allow_types,
+                evaluator: &evaluator,
+            };
 
             let mut subdirs = Vec::new();
             for rel in subdirs_raw {
-                if let Some(suffix) = rel.strip_prefix(&prefix) {
-                    if !show_hidden && is_hidden(&rel) {
-                        if matches!(clipboard.operation, PasteOperation::Cut) {
-                            return Err(FileManagerError::Forbidden(
-                                "access to hidden files is disabled".to_owned(),
-                            ));
-                        }
-                        continue;
-                    }
-                    authorize_source(&evaluator, clean_src_disk, &rel, clipboard.operation)?;
-                    let target = format!("{dst_dir}/{suffix}");
-                    evaluator.require_write(clean_dst_disk, &target)?;
-                    if !seen_targets.insert(self.target_dedup_key(clean_dst_disk, &target)) {
-                        return Err(FileManagerError::AlreadyExists(format!(
-                            "duplicate destination directory `{target}` in paste batch"
-                        )));
-                    }
-                    if dst_disk.exists(&target).await.map_err(map_storage)? {
-                        return Err(FileManagerError::AlreadyExists(format!(
-                            "file `{target}` already exists on disk `{clean_dst_disk}`"
-                        )));
-                    }
-                    if !overwrite
-                        && dst_disk
-                            .directory_exists(&target)
-                            .await
-                            .map_err(map_storage)?
-                    {
-                        return Err(FileManagerError::AlreadyExists(format!(
-                            "directory `{target}` already exists on disk `{clean_dst_disk}`"
-                        )));
-                    }
+                if let Some(target) = self
+                    .plan_directory_subdir(&dir_ctx, &rel, &mut seen_targets)
+                    .await?
+                {
                     subdirs.push(target);
                 }
             }
 
             let mut files = Vec::new();
             for rel in subfiles_raw {
-                if let Some(suffix) = rel.strip_prefix(&prefix) {
-                    if !show_hidden && is_hidden(&rel) {
-                        if matches!(clipboard.operation, PasteOperation::Cut) {
-                            return Err(FileManagerError::Forbidden(
-                                "access to hidden files is disabled".to_owned(),
-                            ));
-                        }
-                        continue;
-                    }
-                    authorize_source(&evaluator, clean_src_disk, &rel, clipboard.operation)?;
-                    let target = format!("{dst_dir}/{suffix}");
-                    evaluator.require_write(clean_dst_disk, &target)?;
-                    let (_, file_name, _, file_ext) = path_parts(&target);
-                    validate_extension(allow_types, file_ext.as_deref(), &file_name)?;
-                    if !seen_targets.insert(self.target_dedup_key(clean_dst_disk, &target)) {
-                        return Err(FileManagerError::AlreadyExists(format!(
-                            "duplicate destination file `{target}` in paste batch"
-                        )));
-                    }
-                    if dst_disk
-                        .directory_exists(&target)
-                        .await
-                        .map_err(map_storage)?
-                    {
-                        return Err(FileManagerError::AlreadyExists(format!(
-                            "directory `{target}` already exists on disk `{clean_dst_disk}`"
-                        )));
-                    }
-                    if !overwrite && dst_disk.exists(&target).await.map_err(map_storage)? {
-                        return Err(FileManagerError::AlreadyExists(format!(
-                            "file `{target}` already exists on disk `{clean_dst_disk}`"
-                        )));
-                    }
-                    files.push((rel, target));
+                if let Some(pair) = self
+                    .plan_directory_file(&dir_ctx, rel, &mut seen_targets)
+                    .await?
+                {
+                    files.push(pair);
                 }
             }
 
@@ -466,6 +421,112 @@ impl TransferService {
             directories: transferred_dirs,
         })
     }
+
+    async fn plan_directory_subdir(
+        &self,
+        ctx: &DirPlanContext<'_>,
+        rel: &str,
+        seen_targets: &mut BTreeSet<String>,
+    ) -> FmResult<Option<String>> {
+        let Some(suffix) = rel.strip_prefix(ctx.prefix) else {
+            return Ok(None);
+        };
+        if !ctx.show_hidden && is_hidden(rel) {
+            if matches!(ctx.op, PasteOperation::Cut) {
+                return Err(FileManagerError::Forbidden(
+                    "access to hidden files is disabled".to_owned(),
+                ));
+            }
+            return Ok(None);
+        }
+        authorize_source(ctx.evaluator, ctx.clean_src_disk, rel, ctx.op)?;
+        let target = format!("{}/{}", ctx.dst_dir, suffix);
+        ctx.evaluator.require_write(ctx.clean_dst_disk, &target)?;
+        if !seen_targets.insert(self.target_dedup_key(ctx.clean_dst_disk, &target)) {
+            return Err(FileManagerError::AlreadyExists(format!(
+                "duplicate destination directory `{target}` in paste batch"
+            )));
+        }
+        if ctx.dst_disk.exists(&target).await.map_err(map_storage)? {
+            return Err(FileManagerError::AlreadyExists(format!(
+                "file `{target}` already exists on disk `{}`",
+                ctx.clean_dst_disk
+            )));
+        }
+        if !ctx.overwrite
+            && ctx
+                .dst_disk
+                .directory_exists(&target)
+                .await
+                .map_err(map_storage)?
+        {
+            return Err(FileManagerError::AlreadyExists(format!(
+                "directory `{target}` already exists on disk `{}`",
+                ctx.clean_dst_disk
+            )));
+        }
+        Ok(Some(target))
+    }
+
+    async fn plan_directory_file(
+        &self,
+        ctx: &DirPlanContext<'_>,
+        rel: String,
+        seen_targets: &mut BTreeSet<String>,
+    ) -> FmResult<Option<(String, String)>> {
+        let Some(suffix) = rel.strip_prefix(ctx.prefix) else {
+            return Ok(None);
+        };
+        if !ctx.show_hidden && is_hidden(&rel) {
+            if matches!(ctx.op, PasteOperation::Cut) {
+                return Err(FileManagerError::Forbidden(
+                    "access to hidden files is disabled".to_owned(),
+                ));
+            }
+            return Ok(None);
+        }
+        authorize_source(ctx.evaluator, ctx.clean_src_disk, &rel, ctx.op)?;
+        let target = format!("{}/{}", ctx.dst_dir, suffix);
+        ctx.evaluator.require_write(ctx.clean_dst_disk, &target)?;
+        let (_, file_name, _, file_ext) = path_parts(&target);
+        validate_extension(ctx.allow_types, file_ext.as_deref(), &file_name)?;
+        if !seen_targets.insert(self.target_dedup_key(ctx.clean_dst_disk, &target)) {
+            return Err(FileManagerError::AlreadyExists(format!(
+                "duplicate destination file `{target}` in paste batch"
+            )));
+        }
+        if ctx
+            .dst_disk
+            .directory_exists(&target)
+            .await
+            .map_err(map_storage)?
+        {
+            return Err(FileManagerError::AlreadyExists(format!(
+                "directory `{target}` already exists on disk `{}`",
+                ctx.clean_dst_disk
+            )));
+        }
+        if !ctx.overwrite && ctx.dst_disk.exists(&target).await.map_err(map_storage)? {
+            return Err(FileManagerError::AlreadyExists(format!(
+                "file `{target}` already exists on disk `{}`",
+                ctx.clean_dst_disk
+            )));
+        }
+        Ok(Some((rel, target)))
+    }
+}
+
+struct DirPlanContext<'a> {
+    clean_src_disk: &'a str,
+    clean_dst_disk: &'a str,
+    dst_disk: &'a Disk,
+    dst_dir: &'a str,
+    prefix: &'a str,
+    op: PasteOperation,
+    overwrite: bool,
+    show_hidden: bool,
+    allow_types: &'a [String],
+    evaluator: &'a AclEvaluator,
 }
 
 fn validate_configured_disk(disk_list: &[String], disk: &str) -> FmResult<()> {

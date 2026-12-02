@@ -123,29 +123,11 @@ pub fn render_thumbnail(
             ));
         }
         Err(_) => {
-            let clean_mime = fallback_mime
-                .and_then(|m| m.split(';').next())
-                .map(|m| m.trim().to_ascii_lowercase());
-            if let Some(mime) = clean_mime
-                .as_deref()
-                .filter(|m| SAFE_RASTER_FALLBACK_MIMES.contains(m) && !is_active_web_mime(m))
-            {
-                let sample = std::str::from_utf8(&bytes[..bytes.len().min(512)])
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                if !sample.contains("<html")
-                    && !sample.contains("<script")
-                    && !sample.contains("<svg")
-                {
-                    return Ok(RenderedImage {
-                        bytes: bytes.to_vec(),
-                        content_type: mime.to_owned(),
-                    });
-                }
-            }
-            return Err(FileManagerError::ImageError(
-                "failed to decode image for thumbnail generation".to_owned(),
-            ));
+            return try_safe_raster_fallback(bytes, fallback_mime).ok_or_else(|| {
+                FileManagerError::ImageError(
+                    "failed to decode image for thumbnail generation".to_owned(),
+                )
+            });
         }
     };
 
@@ -211,6 +193,26 @@ pub fn render_preview(
     })
 }
 
+fn try_safe_raster_fallback(bytes: &[u8], fallback_mime: Option<&str>) -> Option<RenderedImage> {
+    let clean_mime = fallback_mime
+        .and_then(|m| m.split(';').next())
+        .map(|m| m.trim().to_ascii_lowercase())?;
+    if !SAFE_RASTER_FALLBACK_MIMES.contains(&clean_mime.as_str()) || is_active_web_mime(&clean_mime)
+    {
+        return None;
+    }
+    let sample = std::str::from_utf8(&bytes[..bytes.len().min(512)])
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if sample.contains("<html") || sample.contains("<script") || sample.contains("<svg") {
+        return None;
+    }
+    Some(RenderedImage {
+        bytes: bytes.to_vec(),
+        content_type: clean_mime,
+    })
+}
+
 fn is_svg_or_vector(bytes: &[u8], fallback_mime: Option<&str>) -> bool {
     if fallback_mime.is_some_and(|m| m.eq_ignore_ascii_case("image/svg+xml")) {
         return true;
@@ -232,64 +234,5 @@ const fn mime_for_format(format: ImageFormat) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use image::{ImageBuffer, Rgba};
-
-    fn make_png(w: u32, h: u32) -> Vec<u8> {
-        let img = ImageBuffer::from_pixel(w, h, Rgba([20u8, 120u8, 220u8, 255u8]));
-        let mut buf = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(img)
-            .write_to(&mut buf, ImageFormat::Png)
-            .unwrap();
-        buf.into_inner()
-    }
-
-    #[test]
-    fn downscales_large_images_and_never_upscales_small_images() {
-        let large = make_png(200, 100);
-        let thumb = render_thumbnail(&large, 80, 80, Some("image/png"), 1024 * 1024).unwrap();
-        let decoded = image::load_from_memory(&thumb.bytes).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (80, 80));
-
-        let small = make_png(40, 30);
-        let small_thumb = render_thumbnail(&small, 80, 80, Some("image/png"), 1024 * 1024).unwrap();
-        let decoded_small = image::load_from_memory(&small_thumb.bytes).unwrap();
-        assert_eq!((decoded_small.width(), decoded_small.height()), (40, 30));
-    }
-
-    #[test]
-    fn rejects_oversized_dimensions_invalid_targets_and_active_web_raw_fallback() {
-        let valid = make_png(40, 40);
-        assert!(matches!(
-            render_thumbnail(&valid, 0, 80, Some("image/png"), 1024 * 1024),
-            Err(FileManagerError::Validation { .. })
-        ));
-        assert!(matches!(
-            render_thumbnail(
-                &valid,
-                MAX_THUMBNAIL_DIMENSION + 1,
-                80,
-                Some("image/png"),
-                1024 * 1024
-            ),
-            Err(FileManagerError::Validation { .. })
-        ));
-
-        let wide_bomb = make_png(MAX_DECODE_DIMENSION + 1, 1);
-        let err =
-            render_thumbnail(&wide_bomb, 80, 80, Some("image/png"), 10 * 1024 * 1024).unwrap_err();
-        assert!(matches!(
-            err,
-            FileManagerError::FileTooLarge(_) | FileManagerError::ImageError(_)
-        ));
-
-        let non_image = b"<html><script>alert(1)</script></html>";
-        let fallback_err =
-            render_thumbnail(non_image, 80, 80, Some("image/html"), 1024 * 1024).unwrap_err();
-        assert!(matches!(fallback_err, FileManagerError::ImageError(_)));
-        let sniff_err =
-            render_thumbnail(non_image, 80, 80, Some("image/png"), 1024 * 1024).unwrap_err();
-        assert!(matches!(sniff_err, FileManagerError::ImageError(_)));
-    }
-}
+#[path = "tests_image.rs"]
+mod tests;

@@ -232,26 +232,7 @@ impl FileManagerAcl {
         }
 
         if request.route_is(handlers::update_file) {
-            return match request.validate::<UpdateFileInput>().await {
-                Ok(input) => {
-                    let parent = normalize_optional_path(input.path.as_deref())?;
-                    let name = input
-                        .name
-                        .unwrap_or_else(|| input.file.client_name().to_owned());
-                    let target = new_path(parent.as_deref(), &sanitize_filename(&name)?)?;
-                    self.require_write(&input.disk, &target, uid).await?;
-                    if let Some(clean_parent) = parent.as_deref() {
-                        self.state.manager.ensure_path_visible(clean_parent)?;
-                    }
-                    self.state.manager.ensure_path_visible(&target)
-                }
-                Err(_) => {
-                    let meta: UploadMetaInput = request.parse()?;
-                    let dir = normalize_optional_path(meta.path.as_deref())?.unwrap_or_default();
-                    self.require_write(&meta.disk, &dir, uid).await?;
-                    self.state.manager.ensure_path_visible(&dir)
-                }
-            };
+            return self.check_update_file(request, uid).await;
         }
 
         if request.route_is(handlers::create_directory) {
@@ -395,6 +376,25 @@ impl FileManagerAcl {
             )));
         }
         Ok(())
+    }
+
+    async fn check_update_file(&self, request: &Request, uid: Option<&str>) -> FmResult<()> {
+        if let Ok(input) = request.validate::<UpdateFileInput>().await {
+            let parent = normalize_optional_path(input.path.as_deref())?;
+            let name = input
+                .name
+                .unwrap_or_else(|| input.file.client_name().to_owned());
+            let target = new_path(parent.as_deref(), &sanitize_filename(&name)?)?;
+            self.require_write(&input.disk, &target, uid).await?;
+            if let Some(clean_parent) = parent.as_deref() {
+                self.state.manager.ensure_path_visible(clean_parent)?;
+            }
+            return self.state.manager.ensure_path_visible(&target);
+        }
+        let meta: UploadMetaInput = request.parse()?;
+        let dir = normalize_optional_path(meta.path.as_deref())?.unwrap_or_default();
+        self.require_write(&meta.disk, &dir, uid).await?;
+        self.state.manager.ensure_path_visible(&dir)
     }
 
     async fn require_write(&self, disk: &str, path: &str, user_id: Option<&str>) -> FmResult<()> {

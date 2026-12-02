@@ -331,68 +331,8 @@ impl ZipService {
 
         let slugify = self.config.slugify_names();
         let max_zip_entries = self.config.max_zip_entries();
-        let entries = laravel::task::spawn_blocking(move || -> FmResult<Vec<(String, bool)>> {
-            let mut archive = ZipArchive::new(Cursor::new(archive_bytes))
-                .map_err(|err| FileManagerError::ZipError(format!("invalid zip archive: {err}")))?;
-
-            if archive
-                .has_overlapping_entries()
-                .map_err(|err| FileManagerError::ZipError(format!("corrupt zip archive: {err}")))?
-            {
-                return Err(FileManagerError::ZipError(
-                    "archive contains overlapping entries".to_owned(),
-                ));
-            }
-
-            if archive.len() > max_zip_entries {
-                return Err(FileManagerError::ZipError(format!(
-                    "archive entry count ({}) exceeds limit of {max_zip_entries}",
-                    archive.len()
-                )));
-            }
-
-            let mut collected = Vec::with_capacity(archive.len());
-            for idx in 0..archive.len() {
-                let entry = archive.by_index_data(idx).map_err(|err| {
-                    FileManagerError::ZipError(format!("corrupt zip entry: {err}"))
-                })?;
-                let raw_name = entry
-                    .name()
-                    .map_err(|err| {
-                        FileManagerError::InvalidPath(format!("invalid archive entry name: {err}"))
-                    })?
-                    .into_owned();
-                if entry.enclosed_name().is_none() {
-                    return Err(FileManagerError::InvalidPath(format!(
-                        "unsafe archive entry path `{raw_name}`"
-                    )));
-                }
-
-                let is_dir = entry.is_dir() || raw_name.ends_with('/');
-                if is_dir {
-                    let trimmed = raw_name.trim_end_matches('/');
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    let clean_entry = normalize_non_empty_path(trimmed)?;
-                    if !show_hidden && is_hidden(&clean_entry) {
-                        return Err(FileManagerError::Forbidden(
-                            "access to hidden files is disabled".to_owned(),
-                        ));
-                    }
-                    collected.push((clean_entry, true));
-                    continue;
-                }
-
-                let clean_entry = normalize_zip_file_entry(&raw_name, slugify)?;
-                if !show_hidden && is_hidden(&clean_entry) {
-                    return Err(FileManagerError::Forbidden(
-                        "access to hidden files is disabled".to_owned(),
-                    ));
-                }
-                collected.push((clean_entry, false));
-            }
-            Ok(collected)
+        let entries = laravel::task::spawn_blocking(move || {
+            collect_zip_preflight_entries(archive_bytes, slugify, max_zip_entries, show_hidden)
         })
         .await
         .map_err(|err| {
@@ -466,232 +406,40 @@ impl ZipService {
             .await
             .map_err(map_storage)?;
 
-        let owned_disk = clean_disk.to_owned();
-        let owned_folder = target_folder.clone();
-        let allow_types_owned = allow_types.to_vec();
+        let params = ExtractWorkerParams {
+            owned_disk: clean_disk.to_owned(),
+            owned_folder: target_folder.clone(),
+            evaluator,
+            allow_types: allow_types.to_vec(),
+            show_hidden,
+            slugify,
+            max_zip_entries,
+            max_zip_bytes,
+            max_file_bytes,
+        };
 
-        type ExtractedPlan = (BTreeSet<String>, Vec<(String, Vec<u8>)>);
+        let extract_plan =
+            laravel::task::spawn_blocking(move || plan_zip_extract_entries(archive_bytes, &params))
+                .await
+                .map_err(|err| {
+                    FileManagerError::Internal(format!("unzip worker failed: {err}"))
+                })??;
 
-        let (planned_dirs, planned_files) =
-            laravel::task::spawn_blocking(move || -> FmResult<ExtractedPlan> {
-                let mut archive = ZipArchive::new(Cursor::new(archive_bytes)).map_err(|err| {
-                    FileManagerError::ZipError(format!("invalid zip archive: {err}"))
-                })?;
+        let extracted_count = extract_plan.planned_files.len();
+        let write_target = ExtractWriteTarget {
+            clean_disk,
+            disk,
+            target_folder: &target_folder,
+            store_metadata,
+        };
+        let mut created = CreatedExtractPaths::default();
 
-                if archive.has_overlapping_entries().map_err(|err| {
-                    FileManagerError::ZipError(format!("corrupt zip archive: {err}"))
-                })? {
-                    return Err(FileManagerError::ZipError(
-                        "archive contains overlapping entries".to_owned(),
-                    ));
-                }
-
-                if archive.len() > max_zip_entries {
-                    return Err(FileManagerError::ZipError(format!(
-                        "archive entry count ({}) exceeds limit of {max_zip_entries}",
-                        archive.len()
-                    )));
-                }
-
-                let mut planned_dirs = BTreeSet::new();
-                let mut planned_files: Vec<(String, Vec<u8>)> = Vec::new();
-                let mut seen_files = BTreeSet::new();
-                let mut total_uncompressed: u64 = 0;
-
-                for idx in 0..archive.len() {
-                    let entry = archive.by_index(idx).map_err(|err| {
-                        FileManagerError::ZipError(format!("corrupt zip entry: {err}"))
-                    })?;
-
-                    let raw_name = entry
-                        .name()
-                        .map_err(|err| {
-                            FileManagerError::InvalidPath(format!(
-                                "invalid archive entry name: {err}"
-                            ))
-                        })?
-                        .into_owned();
-                    if entry.enclosed_name().is_none() {
-                        return Err(FileManagerError::InvalidPath(format!(
-                            "unsafe archive entry path `{raw_name}`"
-                        )));
-                    }
-
-                    let is_dir = entry.is_dir() || raw_name.ends_with('/');
-                    if is_dir {
-                        let trimmed = raw_name.trim_end_matches('/');
-                        if !trimmed.is_empty() {
-                            let clean_entry = normalize_non_empty_path(trimmed)?;
-                            if !show_hidden && is_hidden(&clean_entry) {
-                                return Err(FileManagerError::Forbidden(
-                                    "access to hidden files is disabled".to_owned(),
-                                ));
-                            }
-                            authorize_relative_target(
-                                &evaluator,
-                                &owned_disk,
-                                &owned_folder,
-                                &clean_entry,
-                                true,
-                            )?;
-                            planned_dirs.insert(clean_entry);
-                        }
-                        continue;
-                    }
-
-                    let clean_entry = normalize_zip_file_entry(&raw_name, slugify)?;
-                    if !show_hidden && is_hidden(&clean_entry) {
-                        return Err(FileManagerError::Forbidden(
-                            "access to hidden files is disabled".to_owned(),
-                        ));
-                    }
-                    if !seen_files.insert(clean_entry.clone()) {
-                        return Err(FileManagerError::ZipError(format!(
-                            "archive contains colliding normalized entry `{clean_entry}`"
-                        )));
-                    }
-
-                    authorize_relative_target(
-                        &evaluator,
-                        &owned_disk,
-                        &owned_folder,
-                        &clean_entry,
-                        false,
-                    )?;
-
-                    let (_, basename, _, ext) = path_parts(&clean_entry);
-                    validate_extension(&allow_types_owned, ext.as_deref(), &basename)?;
-
-                    if let Some(file_limit) = max_file_bytes
-                        && entry.size() > file_limit
-                    {
-                        return Err(FileManagerError::FileTooLarge(format!(
-                            "`{clean_entry}` exceeds maximum upload size limit of {} KB",
-                            file_limit / 1024
-                        )));
-                    }
-
-                    let remaining = max_zip_bytes.saturating_sub(total_uncompressed);
-                    if entry.size() > remaining {
-                        return Err(FileManagerError::ZipError(format!(
-                            "extracted archive size exceeds limit of {max_zip_bytes} bytes"
-                        )));
-                    }
-
-                    let read_cap = max_file_bytes.map_or(remaining, |limit| remaining.min(limit));
-                    let mut limited_reader = entry.take(read_cap.saturating_add(1));
-                    let mut contents = Vec::new();
-                    limited_reader.read_to_end(&mut contents).map_err(|err| {
-                        FileManagerError::ZipError(format!(
-                            "failed reading zip entry `{clean_entry}`: {err}"
-                        ))
-                    })?;
-
-                    let read_len = contents.len() as u64;
-                    if let Some(file_limit) = max_file_bytes
-                        && read_len > file_limit
-                    {
-                        return Err(FileManagerError::FileTooLarge(format!(
-                            "`{clean_entry}` exceeds maximum upload size limit of {} KB",
-                            file_limit / 1024
-                        )));
-                    }
-                    if read_len > remaining {
-                        return Err(FileManagerError::ZipError(format!(
-                            "extracted archive size exceeds limit of {max_zip_bytes} bytes"
-                        )));
-                    }
-                    total_uncompressed = total_uncompressed.saturating_add(read_len);
-                    planned_files.push((clean_entry, contents));
-                }
-
-                Ok((planned_dirs, planned_files))
-            })
-            .await
-            .map_err(|err| FileManagerError::Internal(format!("unzip worker failed: {err}")))??;
-
-        let extracted_count = planned_files.len();
-        let mut created_dirs: Vec<String> = Vec::new();
-        let mut created_files: Vec<String> = Vec::new();
-
-        let extract_res: FmResult<()> = async {
-            if !target_folder.is_empty() {
-                let folder_existed = disk
-                    .directory_exists(&target_folder)
-                    .await
-                    .map_err(map_storage)?;
-                if !folder_existed {
-                    disk.make_directory(&target_folder)
-                        .await
-                        .map_err(map_storage)?;
-                    created_dirs.push(target_folder.clone());
-                }
-                if store_metadata {
-                    self.metadata
-                        .upsert(&crate::types::FileMetadataRecord::directory(
-                            clean_disk,
-                            &target_folder,
-                        ))
-                        .await?;
-                }
-            }
-
-            for dir in planned_dirs {
-                let full_dir = join_folder(&target_folder, &dir);
-                let dir_existed = disk
-                    .directory_exists(&full_dir)
-                    .await
-                    .map_err(map_storage)?;
-                if !dir_existed {
-                    disk.make_directory(&full_dir).await.map_err(map_storage)?;
-                    created_dirs.push(full_dir.clone());
-                }
-                if store_metadata {
-                    self.metadata
-                        .upsert(&crate::types::FileMetadataRecord::directory(
-                            clean_disk, &full_dir,
-                        ))
-                        .await?;
-                }
-            }
-
-            for (rel_path, contents) in planned_files {
-                let full_path = join_folder(&target_folder, &rel_path);
-                let (parent, _, _, _) = path_parts(&full_path);
-                if !parent.is_empty()
-                    && !disk.directory_exists(&parent).await.map_err(map_storage)?
-                {
-                    disk.make_directory(&parent).await.map_err(map_storage)?;
-                    created_dirs.push(parent);
-                }
-                let file_existed = disk.exists(&full_path).await.map_err(map_storage)?;
-                disk.put(&full_path, contents).await.map_err(map_storage)?;
-                if !file_existed {
-                    created_files.push(full_path.clone());
-                }
-                if store_metadata {
-                    let record = build_file_record(clean_disk, disk, &full_path).await?;
-                    self.metadata.upsert(&record).await?;
-                }
-            }
-
-            Ok(())
-        }
-        .await;
+        let extract_res = self
+            .write_extracted_entries(&write_target, extract_plan, &mut created)
+            .await;
 
         if let Err(err) = extract_res {
-            for created_file in created_files.iter().rev() {
-                let _ = disk.delete(created_file).await;
-                if store_metadata {
-                    let _ = self.metadata.delete(clean_disk, created_file).await;
-                }
-            }
-            for created_dir in created_dirs.iter().rev() {
-                let _ = disk.delete_directory(created_dir).await;
-                if store_metadata {
-                    let _ = self.metadata.delete_prefix(clean_disk, created_dir).await;
-                }
-            }
+            rollback_extracted_paths(&self.metadata, &write_target, &created).await;
             return Err(err);
         }
 
@@ -701,6 +449,392 @@ impl ZipService {
             folder: target_folder,
             extracted_files: extracted_count,
         })
+    }
+
+    async fn write_extracted_entries(
+        &self,
+        target: &ExtractWriteTarget<'_>,
+        extract_plan: ExtractPlanState,
+        created: &mut CreatedExtractPaths,
+    ) -> FmResult<()> {
+        if !target.target_folder.is_empty() {
+            ensure_extracted_dir(
+                &self.metadata,
+                target.clean_disk,
+                target.disk,
+                target.target_folder,
+                target.store_metadata,
+                &mut created.dirs,
+            )
+            .await?;
+        }
+
+        for dir in extract_plan.planned_dirs {
+            let full_dir = join_folder(target.target_folder, &dir);
+            ensure_extracted_dir(
+                &self.metadata,
+                target.clean_disk,
+                target.disk,
+                &full_dir,
+                target.store_metadata,
+                &mut created.dirs,
+            )
+            .await?;
+        }
+
+        for (rel_path, contents) in extract_plan.planned_files {
+            let full_path = join_folder(target.target_folder, &rel_path);
+            let (parent, _, _, _) = path_parts(&full_path);
+            if !parent.is_empty()
+                && !target
+                    .disk
+                    .directory_exists(&parent)
+                    .await
+                    .map_err(map_storage)?
+            {
+                target
+                    .disk
+                    .make_directory(&parent)
+                    .await
+                    .map_err(map_storage)?;
+                created.dirs.push(parent);
+            }
+            let file_existed = target.disk.exists(&full_path).await.map_err(map_storage)?;
+            target
+                .disk
+                .put(&full_path, contents)
+                .await
+                .map_err(map_storage)?;
+            if !file_existed {
+                created.files.push(full_path.clone());
+            }
+            if target.store_metadata {
+                let record = build_file_record(target.clean_disk, target.disk, &full_path).await?;
+                self.metadata.upsert(&record).await?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+struct ExtractWriteTarget<'a> {
+    clean_disk: &'a str,
+    disk: &'a Disk,
+    target_folder: &'a str,
+    store_metadata: bool,
+}
+
+#[derive(Default)]
+struct CreatedExtractPaths {
+    dirs: Vec<String>,
+    files: Vec<String>,
+}
+
+struct ExtractWorkerParams {
+    owned_disk: String,
+    owned_folder: String,
+    evaluator: AclEvaluator,
+    allow_types: Vec<String>,
+    show_hidden: bool,
+    slugify: bool,
+    max_zip_entries: usize,
+    max_zip_bytes: u64,
+    max_file_bytes: Option<u64>,
+}
+
+struct ExtractPlanState {
+    planned_dirs: BTreeSet<String>,
+    planned_files: Vec<(String, Vec<u8>)>,
+    seen_files: BTreeSet<String>,
+    total_uncompressed: u64,
+}
+
+fn collect_zip_preflight_entries(
+    archive_bytes: laravel::storage::Bytes,
+    slugify: bool,
+    max_zip_entries: usize,
+    show_hidden: bool,
+) -> FmResult<Vec<(String, bool)>> {
+    let mut archive = ZipArchive::new(Cursor::new(archive_bytes))
+        .map_err(|err| FileManagerError::ZipError(format!("invalid zip archive: {err}")))?;
+
+    if archive
+        .has_overlapping_entries()
+        .map_err(|err| FileManagerError::ZipError(format!("corrupt zip archive: {err}")))?
+    {
+        return Err(FileManagerError::ZipError(
+            "archive contains overlapping entries".to_owned(),
+        ));
+    }
+
+    if archive.len() > max_zip_entries {
+        return Err(FileManagerError::ZipError(format!(
+            "archive entry count ({}) exceeds limit of {max_zip_entries}",
+            archive.len()
+        )));
+    }
+
+    let mut collected = Vec::with_capacity(archive.len());
+    for idx in 0..archive.len() {
+        if let Some(item) = parse_zip_preflight_entry(&mut archive, idx, slugify, show_hidden)? {
+            collected.push(item);
+        }
+    }
+    Ok(collected)
+}
+
+fn parse_zip_preflight_entry(
+    archive: &mut ZipArchive<Cursor<laravel::storage::Bytes>>,
+    idx: usize,
+    slugify: bool,
+    show_hidden: bool,
+) -> FmResult<Option<(String, bool)>> {
+    let entry = archive
+        .by_index_data(idx)
+        .map_err(|err| FileManagerError::ZipError(format!("corrupt zip entry: {err}")))?;
+    let raw_name = entry
+        .name()
+        .map_err(|err| FileManagerError::InvalidPath(format!("invalid archive entry name: {err}")))?
+        .into_owned();
+    if entry.enclosed_name().is_none() {
+        return Err(FileManagerError::InvalidPath(format!(
+            "unsafe archive entry path `{raw_name}`"
+        )));
+    }
+
+    let is_dir = entry.is_dir() || raw_name.ends_with('/');
+    if is_dir {
+        let trimmed = raw_name.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let clean_entry = normalize_non_empty_path(trimmed)?;
+        if !show_hidden && is_hidden(&clean_entry) {
+            return Err(FileManagerError::Forbidden(
+                "access to hidden files is disabled".to_owned(),
+            ));
+        }
+        return Ok(Some((clean_entry, true)));
+    }
+
+    let clean_entry = normalize_zip_file_entry(&raw_name, slugify)?;
+    if !show_hidden && is_hidden(&clean_entry) {
+        return Err(FileManagerError::Forbidden(
+            "access to hidden files is disabled".to_owned(),
+        ));
+    }
+    Ok(Some((clean_entry, false)))
+}
+
+fn plan_zip_extract_entries(
+    archive_bytes: laravel::storage::Bytes,
+    params: &ExtractWorkerParams,
+) -> FmResult<ExtractPlanState> {
+    let mut archive = ZipArchive::new(Cursor::new(archive_bytes))
+        .map_err(|err| FileManagerError::ZipError(format!("invalid zip archive: {err}")))?;
+
+    if archive
+        .has_overlapping_entries()
+        .map_err(|err| FileManagerError::ZipError(format!("corrupt zip archive: {err}")))?
+    {
+        return Err(FileManagerError::ZipError(
+            "archive contains overlapping entries".to_owned(),
+        ));
+    }
+
+    if archive.len() > params.max_zip_entries {
+        return Err(FileManagerError::ZipError(format!(
+            "archive entry count ({}) exceeds limit of {}",
+            archive.len(),
+            params.max_zip_entries
+        )));
+    }
+
+    let mut state = ExtractPlanState {
+        planned_dirs: BTreeSet::new(),
+        planned_files: Vec::new(),
+        seen_files: BTreeSet::new(),
+        total_uncompressed: 0,
+    };
+
+    for idx in 0..archive.len() {
+        process_zip_extract_entry(&mut archive, idx, params, &mut state)?;
+    }
+
+    Ok(state)
+}
+
+fn process_zip_extract_entry(
+    archive: &mut ZipArchive<Cursor<laravel::storage::Bytes>>,
+    idx: usize,
+    params: &ExtractWorkerParams,
+    state: &mut ExtractPlanState,
+) -> FmResult<()> {
+    let entry = archive
+        .by_index(idx)
+        .map_err(|err| FileManagerError::ZipError(format!("corrupt zip entry: {err}")))?;
+
+    let raw_name = entry
+        .name()
+        .map_err(|err| FileManagerError::InvalidPath(format!("invalid archive entry name: {err}")))?
+        .into_owned();
+    if entry.enclosed_name().is_none() {
+        return Err(FileManagerError::InvalidPath(format!(
+            "unsafe archive entry path `{raw_name}`"
+        )));
+    }
+
+    if entry.is_dir() || raw_name.ends_with('/') {
+        let trimmed = raw_name.trim_end_matches('/');
+        if !trimmed.is_empty() {
+            plan_zip_dir_entry(trimmed, params, &mut state.planned_dirs)?;
+        }
+        return Ok(());
+    }
+
+    let clean_entry = normalize_zip_file_entry(&raw_name, params.slugify)?;
+    if !params.show_hidden && is_hidden(&clean_entry) {
+        return Err(FileManagerError::Forbidden(
+            "access to hidden files is disabled".to_owned(),
+        ));
+    }
+    if !state.seen_files.insert(clean_entry.clone()) {
+        return Err(FileManagerError::ZipError(format!(
+            "archive contains colliding normalized entry `{clean_entry}`"
+        )));
+    }
+
+    authorize_relative_target(
+        &params.evaluator,
+        &params.owned_disk,
+        &params.owned_folder,
+        &clean_entry,
+        false,
+    )?;
+
+    let (_, basename, _, ext) = path_parts(&clean_entry);
+    validate_extension(&params.allow_types, ext.as_deref(), &basename)?;
+
+    let contents = read_zip_file_entry(entry, &clean_entry, params, state.total_uncompressed)?;
+    state.total_uncompressed = state
+        .total_uncompressed
+        .saturating_add(contents.len() as u64);
+    state.planned_files.push((clean_entry, contents));
+    Ok(())
+}
+
+fn plan_zip_dir_entry(
+    trimmed: &str,
+    params: &ExtractWorkerParams,
+    planned_dirs: &mut BTreeSet<String>,
+) -> FmResult<()> {
+    let clean_entry = normalize_non_empty_path(trimmed)?;
+    if !params.show_hidden && is_hidden(&clean_entry) {
+        return Err(FileManagerError::Forbidden(
+            "access to hidden files is disabled".to_owned(),
+        ));
+    }
+    authorize_relative_target(
+        &params.evaluator,
+        &params.owned_disk,
+        &params.owned_folder,
+        &clean_entry,
+        true,
+    )?;
+    planned_dirs.insert(clean_entry);
+    Ok(())
+}
+
+fn read_zip_file_entry(
+    entry: ::zip::read::ZipFile<'_, Cursor<laravel::storage::Bytes>>,
+    clean_entry: &str,
+    params: &ExtractWorkerParams,
+    total_uncompressed: u64,
+) -> FmResult<Vec<u8>> {
+    if let Some(file_limit) = params.max_file_bytes
+        && entry.size() > file_limit
+    {
+        return Err(FileManagerError::FileTooLarge(format!(
+            "`{clean_entry}` exceeds maximum upload size limit of {} KB",
+            file_limit / 1024
+        )));
+    }
+
+    let remaining = params.max_zip_bytes.saturating_sub(total_uncompressed);
+    if entry.size() > remaining {
+        return Err(FileManagerError::ZipError(format!(
+            "extracted archive size exceeds limit of {} bytes",
+            params.max_zip_bytes
+        )));
+    }
+
+    let read_cap = params
+        .max_file_bytes
+        .map_or(remaining, |limit| remaining.min(limit));
+    let mut limited_reader = entry.take(read_cap.saturating_add(1));
+    let mut contents = Vec::new();
+    limited_reader.read_to_end(&mut contents).map_err(|err| {
+        FileManagerError::ZipError(format!("failed reading zip entry `{clean_entry}`: {err}"))
+    })?;
+
+    let read_len = contents.len() as u64;
+    if let Some(file_limit) = params.max_file_bytes
+        && read_len > file_limit
+    {
+        return Err(FileManagerError::FileTooLarge(format!(
+            "`{clean_entry}` exceeds maximum upload size limit of {} KB",
+            file_limit / 1024
+        )));
+    }
+    if read_len > remaining {
+        return Err(FileManagerError::ZipError(format!(
+            "extracted archive size exceeds limit of {} bytes",
+            params.max_zip_bytes
+        )));
+    }
+    Ok(contents)
+}
+
+async fn ensure_extracted_dir(
+    metadata: &Arc<dyn FileMetadataStore>,
+    clean_disk: &str,
+    disk: &Disk,
+    dir: &str,
+    store_metadata: bool,
+    created_dirs: &mut Vec<String>,
+) -> FmResult<()> {
+    let dir_existed = disk.directory_exists(dir).await.map_err(map_storage)?;
+    if !dir_existed {
+        disk.make_directory(dir).await.map_err(map_storage)?;
+        created_dirs.push(dir.to_owned());
+    }
+    if store_metadata {
+        metadata
+            .upsert(&crate::types::FileMetadataRecord::directory(
+                clean_disk, dir,
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn rollback_extracted_paths(
+    metadata: &Arc<dyn FileMetadataStore>,
+    target: &ExtractWriteTarget<'_>,
+    created: &CreatedExtractPaths,
+) {
+    for created_file in created.files.iter().rev() {
+        let _ = target.disk.delete(created_file).await;
+        if target.store_metadata {
+            let _ = metadata.delete(target.clean_disk, created_file).await;
+        }
+    }
+    for created_dir in created.dirs.iter().rev() {
+        let _ = target.disk.delete_directory(created_dir).await;
+        if target.store_metadata {
+            let _ = metadata.delete_prefix(target.clean_disk, created_dir).await;
+        }
     }
 }
 
@@ -783,162 +917,5 @@ fn map_storage(err: laravel::Error) -> FileManagerError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::acl::ConfigAclRepository;
-    use crate::config::{DefaultConfigRepository, FileManagerAclRules, FileManagerConfig};
-    use crate::store::NoopMetadataStore;
-    use laravel::storage;
-
-    fn make_zip_service(max_zip_bytes: u64) -> ZipService {
-        let cfg = Arc::new(DefaultConfigRepository::new(FileManagerConfig {
-            max_zip_bytes,
-            ..Default::default()
-        }));
-        let acl = Arc::new(AclService::new(
-            Arc::clone(&cfg) as Arc<dyn ConfigRepository>,
-            Arc::new(ConfigAclRepository::new(FileManagerAclRules::new())),
-        ));
-        ZipService::new(cfg, acl, Arc::new(NoopMetadataStore))
-    }
-
-    #[test]
-    fn rejects_zip_slip_and_bomb_limits() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let app = laravel::Application::configure()
-                .replace_env(laravel::config::Env::default())
-                .create();
-
-            app.scope(async || {
-                let disk = storage::fake("public").unwrap();
-                let mut bad_zip = Cursor::new(Vec::new());
-                {
-                    let mut w = ZipWriter::new(&mut bad_zip);
-                    w.start_file("../escape.txt", SimpleFileOptions::default())
-                        .unwrap();
-                    w.write_all(b"boom").unwrap();
-                    w.finish().unwrap();
-                }
-                disk.put("bad.zip", bad_zip.into_inner()).await.unwrap();
-
-                let svc = make_zip_service(1024 * 1024);
-                let err = svc
-                    .extract_archive("public", &disk, "bad.zip", Some("out"), None)
-                    .await
-                    .unwrap_err();
-                assert!(matches!(err, FileManagerError::InvalidPath(_)));
-
-                let mut big_zip = Cursor::new(Vec::new());
-                {
-                    let mut w = ZipWriter::new(&mut big_zip);
-                    w.start_file("big.bin", SimpleFileOptions::default())
-                        .unwrap();
-                    w.write_all(&vec![b'A'; 4096]).unwrap();
-                    w.finish().unwrap();
-                }
-                disk.put("big.zip", big_zip.into_inner()).await.unwrap();
-                let strict = make_zip_service(512);
-                let bomb_err = strict
-                    .extract_archive("public", &disk, "big.zip", Some("out"), None)
-                    .await
-                    .unwrap_err();
-                assert!(matches!(bomb_err, FileManagerError::ZipError(_)));
-
-                let tiny = make_zip_service(32);
-                let raw_err = tiny
-                    .extract_archive("public", &disk, "big.zip", Some("out"), None)
-                    .await
-                    .unwrap_err();
-                assert!(matches!(raw_err, FileManagerError::FileTooLarge(_)));
-
-                // Excess entry cardinality rejected cleanly via max_zip_entries
-                let mut many_zip = Cursor::new(Vec::new());
-                {
-                    let mut w = ZipWriter::new(&mut many_zip);
-                    for i in 0..3 {
-                        w.start_file(format!("f{i}.txt"), SimpleFileOptions::default())
-                            .unwrap();
-                        w.write_all(b"x").unwrap();
-                    }
-                    w.finish().unwrap();
-                }
-                disk.put("many.zip", many_zip.into_inner()).await.unwrap();
-                let capped_cfg = Arc::new(DefaultConfigRepository::new(FileManagerConfig {
-                    max_zip_entries: 2,
-                    ..Default::default()
-                }));
-                let capped_acl = Arc::new(AclService::new(
-                    Arc::clone(&capped_cfg) as Arc<dyn ConfigRepository>,
-                    Arc::new(ConfigAclRepository::new(FileManagerAclRules::new())),
-                ));
-                let capped_svc =
-                    ZipService::new(capped_cfg, capped_acl, Arc::new(NoopMetadataStore));
-                let count_err = capped_svc
-                    .extract_archive("public", &disk, "many.zip", Some("out2"), None)
-                    .await
-                    .unwrap_err();
-                assert!(matches!(count_err, FileManagerError::ZipError(_)));
-            })
-            .await;
-        });
-    }
-
-    fn make_overlapping_zip() -> Vec<u8> {
-        let mut cur = Cursor::new(Vec::new());
-        {
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-            let mut w = ZipWriter::new(&mut cur);
-            w.start_file("a.txt", opts).unwrap();
-            w.write_all(b"AAAA").unwrap();
-            w.start_file("b.txt", opts).unwrap();
-            w.write_all(b"BBBB").unwrap();
-            w.finish().unwrap();
-        }
-        let mut bytes = cur.into_inner();
-        let sig = [0x50u8, 0x4b, 0x01, 0x02];
-        let mut positions = bytes
-            .windows(4)
-            .enumerate()
-            .filter_map(|(idx, w)| (w == sig).then_some(idx));
-        let first_cd = positions.next().expect("first central dir header");
-        let second_cd = positions.next().expect("second central dir header");
-        assert!(second_cd > first_cd);
-        // Point the second entry's relative local header offset at offset 0 so spans overlap.
-        bytes[second_cd + 42..second_cd + 46].copy_from_slice(&0u32.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn rejects_overlapping_zip_entries() {
-        let overlap_bytes = make_overlapping_zip();
-        assert!(
-            ZipArchive::new(Cursor::new(&overlap_bytes))
-                .unwrap()
-                .has_overlapping_entries()
-                .unwrap()
-        );
-
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let app = laravel::Application::configure()
-                .replace_env(laravel::config::Env::default())
-                .create();
-
-            app.scope(async || {
-                let disk = storage::fake("public").unwrap();
-                disk.put("overlap.zip", overlap_bytes).await.unwrap();
-                let svc = make_zip_service(1024 * 1024);
-                let err = svc
-                    .extract_archive("public", &disk, "overlap.zip", Some("out"), None)
-                    .await
-                    .unwrap_err();
-                assert!(
-                    matches!(err, FileManagerError::ZipError(ref msg) if msg.contains("overlapping")),
-                    "expected ZipError mentioning overlapping entries, got {err:?}"
-                );
-            })
-            .await;
-        });
-    }
-}
+#[path = "tests_zip.rs"]
+mod tests;

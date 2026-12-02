@@ -5,6 +5,18 @@ All notable changes to `laravel-rust-filemanager` will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Refactored `src/manager.rs` (2,169 lines) into 9 domain-focused submodules under `src/manager/` (`mod.rs`, `locking.rs`, `listing.rs`, `upload.rs`, `mutations.rs`, `transfer_ops.rs`, `media.rs`, `presigned.rs`, and feature-gated `archive.rs`) while keeping all public/crate APIs and security invariants unchanged.
+- Extracted all 7 inline `#[cfg(test)]` unit test blocks into dedicated 1:1 `tests_<module>.rs` files (`src/tests_{error,path,provider}.rs`, `src/acl/tests_{acl,matcher}.rs`, `src/services/tests_{image,zip}.rs`).
+- Flattened control-flow nesting across `src/` (`Max Nesting <= 3`) with guard clauses and single-responsibility helpers (`src/services/transfer.rs`, `src/services/zip.rs`, `src/services/image.rs`, `src/http/request.rs`, `src/http/middleware.rs`, `src/acl/matcher.rs`, `src/provider.rs`, `src/store.rs`, and `src/manager/*`).
+- Split `tests/security_regressions.rs` (2,236 lines) into `tests/security.rs` backed by 8 dedicated files under `tests/security/` (`common.rs`, `acl.rs`, `identity_cache.rs`, `xss_presign.rs`, `path_transfer.rs`, `dos_rollback.rs`, plus feature-gated `archive_media.rs` and `database.rs`).
+- Tightened `FileManager` internals and helper visibility inside `src/manager/` (`mod.rs`, `listing.rs`, `locking.rs`), eliminated all `#[allow(clippy::too_many_arguments)]` suppressions via private context structs (`0` `#[allow(...)]` crate-wide), reused a single timestamp across renamed directory and descendant rows in `DbMetadataStore::rename`, and added `AGENTS.md` to `Cargo.toml` `exclude`.
+
+### Documentation
+- Added a `Frontend` section in `README.md` linking to [`@min98/filemanager-react`](https://www.npmjs.com/package/@min98/filemanager-react) on npm and documenting adaptation to `laravel-rust-filemanager`'s standardized `snake_case` REST contract.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

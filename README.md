@@ -34,6 +34,18 @@ Backend file manager package for **Laravel for Rust (`laravel-rust`)** with mult
 
 ---
 
+## Frontend
+
+Official React frontend package available on npm: [**`@min98/filemanager-react`**](https://www.npmjs.com/package/@min98/filemanager-react).
+
+```bash
+npm install @min98/filemanager-react
+```
+
+> **API Compatibility Note:** `laravel-rust-filemanager` uses standardized `snake_case` REST routes and `ApiResponse<T>` / `ApiErrorResponse` JSON envelopes (see [REST API & Response Schema](#rest-api--response-schema)). Because `@min98/filemanager-react` was authored against the legacy endpoint/payload conventions, pass or extend its API client (`AbstractFileManagerAPI`) to match the `laravel-rust-filemanager` route paths, query/body fields (`snake_case`, e.g. `directory-exists`), and response envelopes (`status`, `code`, `data`).
+
+---
+
 ## Installation
 
 ### From crates.io

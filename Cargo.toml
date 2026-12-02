@@ -14,6 +14,7 @@ categories = ["web-programming", "web-programming::http-server"]
 exclude = [
     "docs/port/**",
     ".github/**",
+    "AGENTS.md",
     "Cargo.lock",
     ".env*",
     "*.sqlite*",
