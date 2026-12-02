@@ -1128,11 +1128,11 @@ async fn path_differential_locking_paste_overwrite_alias_overlap_and_atomic_cut(
         );
 
         // #24: Aliased local disks (and ReadThrough fallback disks) share DiskBackingIdentity and
-        // block cutting a directory into itself or a descendant
+        // block cutting a directory into itself or a descendant (both exact and case-insensitive)
         app.post("/file-manager/paste")
             .json(json!({
                 "disk": "alias_b",
-                "path": "FOLDER/nested",
+                "path": "folder/nested",
                 "clipboard": {
                     "disk": "alias_a",
                     "type": "cut",
@@ -1142,6 +1142,34 @@ async fn path_differential_locking_paste_overwrite_alias_overlap_and_atomic_cut(
             }))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        app.post("/file-manager/paste")
+            .json(json!({
+                "disk": "alias_b",
+                "path": "folder/nested",
+                "clipboard": {
+                    "disk": "alias_a",
+                    "type": "cut",
+                    "directories": ["FOLDER"],
+                    "files": []
+                }
+            }))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        if cfg!(any(target_os = "windows", target_os = "macos")) {
+            app.post("/file-manager/paste")
+                .json(json!({
+                    "disk": "alias_b",
+                    "path": "FOLDER/nested",
+                    "clipboard": {
+                        "disk": "alias_a",
+                        "type": "cut",
+                        "directories": ["folder"],
+                        "files": []
+                    }
+                }))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
         app.post("/file-manager/paste")
             .json(json!({
                 "disk": "alias_a",
