@@ -36,13 +36,36 @@ Backend file manager package for **Laravel for Rust (`laravel-rust`)** with mult
 
 ## Frontend
 
-Official React frontend package available on npm: [**`@min98/filemanager-react`**](https://www.npmjs.com/package/@min98/filemanager-react).
+Official React frontend package available on npm: [**`@min98/filemanager-react`**](https://www.npmjs.com/package/@min98/filemanager-react) (`>= 0.0.30`).
 
 ```bash
 npm install @min98/filemanager-react
 ```
 
-> **API Compatibility Note:** `laravel-rust-filemanager` uses standardized `snake_case` REST routes and `ApiResponse<T>` / `ApiErrorResponse` JSON envelopes (see [REST API & Response Schema](#rest-api--response-schema)). Because `@min98/filemanager-react` was authored against the legacy endpoint/payload conventions, pass or extend its API client (`AbstractFileManagerAPI`) to match the `laravel-rust-filemanager` route paths, query/body fields (`snake_case`, e.g. `directory-exists`), and response envelopes (`status`, `code`, `data`).
+`@min98/filemanager-react` (`>= 0.0.30`) is natively compatible out of the box with `laravel-rust-filemanager`'s standardized `snake_case` REST routes (`initialize`, `content`, `tree`, `select-disk`, `upload`, `delete`, `paste`, `rename`, `download`, `thumbnails`, `preview`, `url`, `presigned-url`, `presigned-upload-url`, `stream-file`, `info`, `directory-exists`, `create-directory`, `create-file`, `update-file`, `zip`, `unzip`) and `ApiResponse<T>` / `ApiErrorResponse` JSON envelopes (`status`, `code`, `data`).
+
+```tsx
+import { useState } from "react";
+import { FileManagerProvider, type InfoFile } from "@min98/filemanager-react";
+
+export function AppFileManager({ token }: { token?: string }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <FileManagerProvider
+      baseUrl="http://127.0.0.1:8000/api/file-manager"
+      authenticate={token ? `Bearer ${token}` : undefined}
+      lang="en"
+      open={open}
+      onClose={() => setOpen(false)}
+      multiple
+      onSelect={(files?: InfoFile[]) => {
+        console.log("Selected files:", files);
+      }}
+    />
+  );
+}
+```
 
 ---
 

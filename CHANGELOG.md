@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tightened `FileManager` internals and helper visibility inside `src/manager/` (`mod.rs`, `listing.rs`, `locking.rs`), eliminated all `#[allow(clippy::too_many_arguments)]` suppressions via private context structs (`0` `#[allow(...)]` crate-wide), reused a single timestamp across renamed directory and descendant rows in `DbMetadataStore::rename`, and added `AGENTS.md` to `Cargo.toml` `exclude`.
 
 ### Documentation
-- Added a `Frontend` section in `README.md` linking to [`@min98/filemanager-react`](https://www.npmjs.com/package/@min98/filemanager-react) on npm and documenting adaptation to `laravel-rust-filemanager`'s standardized `snake_case` REST contract.
+- Updated the `Frontend` section in `README.md` for [`@min98/filemanager-react`](https://www.npmjs.com/package/@min98/filemanager-react) (`>= 0.0.30`), which now natively supports `laravel-rust-filemanager`'s standardized `snake_case` REST endpoints, `ApiResponse<T>` envelopes, `presigned-url` / `presigned-upload-url`, and `stream-file` out of the box via `FileManagerProvider`.
 
 ## [0.1.0] - 2026-12-02
 
