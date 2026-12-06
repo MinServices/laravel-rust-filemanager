@@ -517,6 +517,9 @@ impl FileManagerServiceProvider {
     }
 }
 
+#[cfg(feature = "database")]
+laravel::db::migrations!(fn package_migrations = "database/migrations");
+
 impl ServiceProvider for FileManagerServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
@@ -647,7 +650,7 @@ impl ServiceProvider for FileManagerServiceProvider {
                     && existing.contains_key("2026_01_01_000002_create_file_systems_table")
             };
             if !already_registered {
-                migrations.add(laravel::db::migrations!("database/migrations"));
+                migrations.add(package_migrations());
             }
         }
     }

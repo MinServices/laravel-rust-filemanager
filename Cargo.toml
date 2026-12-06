@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-filemanager"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Backend file manager package for Laravel for Rust (laravel-rust) with ACL, events, image thumbnails, zip archives, and optional database metadata."
@@ -39,7 +39,7 @@ features = ["image", "zip", "sqlite", "s3"]
 [dependencies]
 async-trait = "0.1"
 futures-util = "0.3"
-laravel-rust = { version = "0.1.4", default-features = false }
+laravel-rust = { version = "0.2.0", default-features = false }
 mime_guess = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -50,5 +50,5 @@ image = { version = "0.25", optional = true, default-features = false, features 
 zip = { version = "9", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.1.4", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.2.0", default-features = false, features = ["database-sqlite"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

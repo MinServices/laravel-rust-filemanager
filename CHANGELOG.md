@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Changed
+- Upgraded minimum host framework dependency from `laravel-rust 0.1.4` to `laravel-rust 0.2.0`, migrating `src/provider.rs` to the module-level `laravel::db::migrations!(fn package_migrations = "database/migrations");` macro syntax.
 - Refactored `src/manager.rs` (2,169 lines) into 9 domain-focused submodules under `src/manager/` (`mod.rs`, `locking.rs`, `listing.rs`, `upload.rs`, `mutations.rs`, `transfer_ops.rs`, `media.rs`, `presigned.rs`, and feature-gated `archive.rs`) while keeping all public/crate APIs and security invariants unchanged.
 - Extracted all 7 inline `#[cfg(test)]` unit test blocks into dedicated 1:1 `tests_<module>.rs` files (`src/tests_{error,path,provider}.rs`, `src/acl/tests_{acl,matcher}.rs`, `src/services/tests_{image,zip}.rs`).
 - Flattened control-flow nesting across `src/` (`Max Nesting <= 3`) with guard clauses and single-responsibility helpers (`src/services/transfer.rs`, `src/services/zip.rs`, `src/services/image.rs`, `src/http/request.rs`, `src/http/middleware.rs`, `src/acl/matcher.rs`, `src/provider.rs`, `src/store.rs`, and `src/manager/*`).

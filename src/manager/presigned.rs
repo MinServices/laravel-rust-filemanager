@@ -118,7 +118,7 @@ impl FileManager {
     /// Generates a signed temporary upload URL (`PUT`) and required signed headers for
     /// uploading a file directly to `(disk_name, path, name)`.
     ///
-    /// Note on `laravel-rust 0.1.4` upstream driver bounds: `Disk::temporary_upload_url` cannot
+    /// Note on `laravel-rust 0.2.0` upstream driver bounds: `Disk::temporary_upload_url` cannot
     /// enforce `max_upload_file_size_kb` across S3/Laravel Cloud (signs only `host`), mounted
     /// `LocalDisk` (uses framework `LimitUploads::DEFAULT` = 16 MiB), or `ReadThrough` (delegates
     /// to primary), and cannot bind `Content-Type` or single-use `If-None-Match` constraints. When
@@ -162,7 +162,7 @@ impl FileManager {
             && !self.config.presigned_allow_unconstrained_uploads()
         {
             return Err(FileManagerError::FeatureDisabled(
-                "presigned upload URLs cannot enforce max_upload_file_size_kb in laravel-rust 0.1.4; use POST /upload or enable FM_PRESIGNED_ALLOW_UNCONSTRAINED_UPLOADS".to_owned(),
+                "presigned upload URLs cannot enforce max_upload_file_size_kb in laravel-rust 0.2.0; use POST /upload or enable FM_PRESIGNED_ALLOW_UNCONSTRAINED_UPLOADS".to_owned(),
             ));
         }
 

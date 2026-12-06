@@ -13,7 +13,7 @@ Backend file manager package for **Laravel for Rust (`laravel-rust`)** with mult
 ## Requirements
 
 - **Rust toolchain:** `>= 1.99` (Rust Edition `2024`)
-- **Host framework:** [`laravel-rust`](https://crates.io/crates/laravel-rust) `0.1.4`
+- **Host framework:** [`laravel-rust`](https://crates.io/crates/laravel-rust) `0.2.0`
 
 ---
 
@@ -81,16 +81,16 @@ Or add directly to `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust = "0.1.4"
-laravel-rust-filemanager = "0.1.0"
+laravel-rust = "0.2.0"
+laravel-rust-filemanager = "0.2.0"
 ```
 
 ### From GitHub
 
 ```toml
 [dependencies]
-laravel-rust = "0.1.4"
-laravel-rust-filemanager = { git = "https://github.com/MinServices/laravel-rust-filemanager", tag = "v0.1.0" }
+laravel-rust = "0.2.0"
+laravel-rust-filemanager = { git = "https://github.com/MinServices/laravel-rust-filemanager", tag = "v0.2.0" }
 ```
 
 ### Cargo Feature Flags
@@ -108,13 +108,13 @@ laravel-rust-filemanager = { git = "https://github.com/MinServices/laravel-rust-
 Example minimal core build (no image/zip codecs):
 
 ```toml
-laravel-rust-filemanager = { version = "0.1.0", default-features = false }
+laravel-rust-filemanager = { version = "0.2.0", default-features = false }
 ```
 
 Example with SQLite persistence and S3 support:
 
 ```toml
-laravel-rust-filemanager = { version = "0.1.0", features = ["sqlite", "s3"] }
+laravel-rust-filemanager = { version = "0.2.0", features = ["sqlite", "s3"] }
 ```
 
 > **Note:** `laravel-rust` raises a compile error if `database` is enabled without selecting a database driver (`database-sqlite`, `database-postgres`, or `database-mysql`). If your application already enables `database-*` on `laravel-rust`, enabling `features = ["database"]` is sufficient; otherwise use `sqlite`, `postgres`, or `mysql`.
@@ -261,7 +261,7 @@ FileManagerServiceProvider::new()
     .user_id_from::<User>()
 ```
 
-`FileManagerServiceProvider` automatically registers embedded migrations via `laravel::db::migrations!("database/migrations")`. Run migrations from your host application:
+`FileManagerServiceProvider` automatically registers embedded migrations via `laravel::db::migrations!(fn package_migrations = "database/migrations")`. Run migrations from your host application:
 
 ```bash
 cargo run -- migrate
@@ -436,11 +436,11 @@ Both presigned endpoints delegate cryptographic signing to `laravel::storage::Di
 
 - **Active Web Extension XSS Guard (`FM_PRESIGNED_BLOCK_ACTIVE_WEB_EXTENSIONS`, default `true`):** because direct object-storage URLs may render browser-active files inline on the bucket origin, `/presigned-url`, `/presigned-upload-url`, and `/url` reject active markup, scripts, executables, config dotfiles (`.env`, `.htaccess`), and double extensions (`evil.html.txt`, `shell.php.png`) with HTTP `415 Unsupported Media Type`, and `GET /url` caps temporary fallback URLs to `FM_PRESIGNED_MAX_TTL_SECONDS`. Inline `/preview` and `/thumbnails` send `Content-Security-Policy: sandbox; default-src 'none'`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, and `/preview` forces `Content-Disposition: attachment` for active web extensions/MIMEs.
 
-### Upstream `laravel-rust 0.1.4` Storage Constraints
+### Upstream `laravel-rust 0.2.0` Storage Constraints
 
-- **Presigned Upload Size/Type/Overwrite Enforcement (all drivers):** `laravel::storage::Disk::temporary_upload_url` in `laravel-rust 0.1.4` cannot enforce `FM_MAX_UPLOAD_FILE_SIZE_KB` across any backend (`s3` and `laravel_cloud` sign only `host` without `Content-Length`, `Content-Type`, or `If-None-Match`; mounted `LocalDisk` handlers read only `LimitUploads::DEFAULT` = 16 MiB and overwrite on replay until TTL expiry; `ReadThrough` delegates writes to its primary). Accordingly, `presigned_upload_url` fails closed (`400 FeatureDisabled`) across **all** disk drivers whenever `max_upload_file_size_kb` is configured unless `FM_PRESIGNED_ALLOW_UNCONSTRAINED_UPLOADS=true` is explicitly set (use `POST /upload` for server-enforced byte limits and upload policies).
-- **Presigned Download `Content-Disposition` (`s3` / `laravel_cloud`):** `Disk::temporary_url` in `laravel-rust 0.1.4` does not expose `response-content-disposition=attachment` or response header overrides. Serve object-storage buckets from an isolated origin alongside `FM_PRESIGNED_BLOCK_ACTIVE_WEB_EXTENSIONS=true`, or proxy downloads through `GET /download` or `GET /preview` when forced attachment headers are required.
-- **Process Locking & Storage/DB Compensation Scope:** `Disk::put` and `Disk::move_to` in `laravel-rust 0.1.4` do not provide a cross-node atomic `O_EXCL` / `If-None-Match: *` primitive; within a single process, all `FileManager` instances share a process-wide `PathLockRegistry` keyed by canonical backing path. Newly created or moved storage artifacts (`create_directory`, `create_file`, non-overwrite `upload`, `rename`, `zip`, `unzip`, and `paste` Phase B) perform best-effort rollback on metadata/post-storage failure, whereas destructive overwrites or deletions (`update_file`, `overwrite=true` uploads, `delete`, and `cut` Phase C) cannot be rolled back across independent storage and SQL backends without distributed two-phase commit.
+- **Presigned Upload Size/Type/Overwrite Enforcement (all drivers):** `laravel::storage::Disk::temporary_upload_url` in `laravel-rust 0.2.0` cannot enforce `FM_MAX_UPLOAD_FILE_SIZE_KB` across any backend (`s3` and `laravel_cloud` sign only `host` without `Content-Length`, `Content-Type`, or `If-None-Match`; mounted `LocalDisk` handlers read only `LimitUploads::DEFAULT` = 16 MiB and overwrite on replay until TTL expiry; `ReadThrough` delegates writes to its primary). Accordingly, `presigned_upload_url` fails closed (`400 FeatureDisabled`) across **all** disk drivers whenever `max_upload_file_size_kb` is configured unless `FM_PRESIGNED_ALLOW_UNCONSTRAINED_UPLOADS=true` is explicitly set (use `POST /upload` for server-enforced byte limits and upload policies).
+- **Presigned Download `Content-Disposition` (`s3` / `laravel_cloud`):** `Disk::temporary_url` in `laravel-rust 0.2.0` does not expose `response-content-disposition=attachment` or response header overrides. Serve object-storage buckets from an isolated origin alongside `FM_PRESIGNED_BLOCK_ACTIVE_WEB_EXTENSIONS=true`, or proxy downloads through `GET /download` or `GET /preview` when forced attachment headers are required.
+- **Process Locking & Storage/DB Compensation Scope:** `Disk::put` and `Disk::move_to` in `laravel-rust 0.2.0` do not provide a cross-node atomic `O_EXCL` / `If-None-Match: *` primitive; within a single process, all `FileManager` instances share a process-wide `PathLockRegistry` keyed by canonical backing path. Newly created or moved storage artifacts (`create_directory`, `create_file`, non-overwrite `upload`, `rename`, `zip`, `unzip`, and `paste` Phase B) perform best-effort rollback on metadata/post-storage failure, whereas destructive overwrites or deletions (`update_file`, `overwrite=true` uploads, `delete`, and `cut` Phase C) cannot be rolled back across independent storage and SQL backends without distributed two-phase commit.
 
 ---
 
