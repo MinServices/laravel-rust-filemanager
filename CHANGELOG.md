@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-16
+
+### Documentation
+- Rewrote `README.md` to be concise and focused on core functionality, installation/feature flags, Quick Start, React frontend pairing, essential configuration, ACL, database persistence, domain events, and REST API endpoints.
+
 ## [0.2.0] - 2026-12-06
 
 ### Changed
