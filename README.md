@@ -33,7 +33,7 @@ Or add to `Cargo.toml`:
 ```toml
 [dependencies]
 laravel-rust = "0.4.0"
-laravel-rust-filemanager = "0.3.1"
+laravel-rust-filemanager = "0.3.2"
 ```
 
 ### Feature Flags

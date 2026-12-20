@@ -23,10 +23,14 @@ jobs:
         shell: bash
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
-          if cargo info "laravel-rust-filemanager@$version" >/dev/null 2>&1; then
+          status=$(curl -sS -o /dev/null -w "%{http_code}" -A "MinServices-release-workflow" "https://crates.io/api/v1/crates/laravel-rust-filemanager/$version")
+          if [ "$status" = "200" ]; then
             echo "laravel-rust-filemanager@$version already exists on crates.io"
-          else
+          elif [ "$status" = "404" ]; then
             cargo publish --locked
+          else
+            echo "Unexpected crates.io API status: $status" >&2
+            exit 1
           fi
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

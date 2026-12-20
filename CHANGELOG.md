@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-21
+
+### Maintenance
+- Fix `publish.yml` crates.io version existence check to query the crates.io HTTP API instead of `cargo info` (which resolved the local workspace manifest) and bump release to `0.3.2`.
+
 ## [0.3.1] - 2026-12-21
 
 ### Maintenance

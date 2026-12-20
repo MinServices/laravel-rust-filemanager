@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-filemanager"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.99"
 description = "Backend file manager package for Laravel for Rust (laravel-rust) with ACL, events, image thumbnails, zip archives, and optional database metadata."
