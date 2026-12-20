@@ -37,6 +37,25 @@ impl FileManagerAcl {
     }
 
     async fn check(&self, request: &mut Request) -> FmResult<()> {
+        // Laravel 0.4 only rejects a known length up front if it exceeds both body limits.
+        if is_multipart_request(request)
+            && !request.route_is(handlers::upload)
+            && !request.route_is(handlers::update_file)
+        {
+            if request
+                .header("content-length")
+                .and_then(|value| value.parse::<u64>().ok())
+                .is_some_and(|bytes| bytes > 0)
+            {
+                return Err(FileManagerError::FileTooLarge(
+                    "this endpoint accepts no multipart data".to_owned(),
+                ));
+            }
+            return Err(FileManagerError::UnsupportedMediaType(
+                "multipart/form-data is not supported on this endpoint".to_owned(),
+            ));
+        }
+
         if !self.state.manager.acl().is_enabled() {
             return Ok(());
         }
@@ -144,12 +163,6 @@ impl FileManagerAcl {
         if !is_read_body_route && !is_known_write_route {
             return Err(FileManagerError::Forbidden(
                 "route is not authorized by FileManagerAcl".to_owned(),
-            ));
-        }
-
-        if !is_upload_route && is_multipart_request(request) {
-            return Err(FileManagerError::UnsupportedMediaType(
-                "multipart/form-data is not supported on this endpoint".to_owned(),
             ));
         }
 

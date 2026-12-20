@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+### Changed
+- Require `laravel-rust` 0.4.0 for both application and test builds. Applications using Laravel for Rust 0.2 should stay on the 0.2 series of this package.
+
+- Adapt migration transactions and provider registration to the unified database API. Table schemas are unchanged.
+
 ## [0.2.1] - 2026-12-16
 
 ### Documentation

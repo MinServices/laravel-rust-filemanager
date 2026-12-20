@@ -643,14 +643,12 @@ impl ServiceProvider for FileManagerServiceProvider {
 
         #[cfg(feature = "database")]
         {
+            // Check a copy so multiple mounts of this provider register the package only once.
             let migrations = app.migrations();
-            let already_registered = {
-                let existing = migrations.by_name();
-                existing.contains_key("2026_01_01_000001_create_acl_rules_table")
-                    && existing.contains_key("2026_01_01_000002_create_file_systems_table")
-            };
-            if !already_registered {
-                migrations.add(package_migrations());
+            let mut combined = migrations.clone();
+            combined.add(package_migrations());
+            if combined.validate().is_ok() {
+                *migrations = combined;
             }
         }
     }

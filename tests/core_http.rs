@@ -366,14 +366,10 @@ async fn upload_constraints_slugify_hidden_files_and_path_traversal() {
 
 #[laravel::test]
 async fn env_section_configuration_and_api_route_group() {
-    let mut env = Env::default();
-    env.set(vec![
-        ("FM_ROUTE_PREFIX".to_owned(), "/custom-fm".to_owned()),
-        ("FM_DISK_LIST".to_owned(), "public,archive".to_owned()),
-    ]);
-
     let app = Application::configure()
-        .replace_env(env)
+        .replace_env(Env::default())
+        .with_env("FM_ROUTE_PREFIX", "/custom-fm")
+        .with_env("FM_DISK_LIST", "public,archive")
         .with_config(|config, _| {
             config.section_mut::<Filesystems>().disks.insert(
                 "archive".into(),
