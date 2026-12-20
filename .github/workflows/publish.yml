@@ -19,7 +19,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
-      - name: Publish crate
-        run: cargo publish --locked
+      - name: Publish crate when version is new
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          if cargo info "laravel-rust-filemanager@$version" >/dev/null 2>&1; then
+            echo "laravel-rust-filemanager@$version already exists on crates.io"
+          else
+            cargo publish --locked
+          fi
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
