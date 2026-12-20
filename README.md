@@ -33,7 +33,7 @@ Or add to `Cargo.toml`:
 ```toml
 [dependencies]
 laravel-rust = "0.4.0"
-laravel-rust-filemanager = "0.3.0"
+laravel-rust-filemanager = "0.3.1"
 ```
 
 ### Feature Flags
@@ -48,10 +48,10 @@ laravel-rust-filemanager = "0.3.0"
 
 ```toml
 # Minimal build (no image/zip codecs)
-laravel-rust-filemanager = { version = "0.3.0", default-features = false }
+laravel-rust-filemanager = { version = "0.3.1", default-features = false }
 
 # With SQLite persistence and S3 support
-laravel-rust-filemanager = { version = "0.3.0", features = ["sqlite", "s3"] }
+laravel-rust-filemanager = { version = "0.3.1", features = ["sqlite", "s3"] }
 ```
 
 ---
