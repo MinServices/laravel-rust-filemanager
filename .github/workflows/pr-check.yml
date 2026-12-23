@@ -1,0 +1,64 @@
+name: PR Check
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  template-check:
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const MARKER = '<!-- pr-check -->';
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const body = (pr.body || '').replace(/<!--[\s\S]*?-->/g, '').trim();
+
+            const missing = [];
+            if (body.length < 20) {
+              missing.push('Please fill out the PR description using the repository template.');
+            }
+            if (!/##\s*What and why/i.test(body)) {
+              missing.push('**What and why**: briefly explain what changed and why.');
+            }
+            if (!/##\s*Verification/i.test(body)) {
+              missing.push('**Verification**: confirm the `cargo fmt`, `cargo clippy`, and `cargo test` checks.');
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pr.number, per_page: 100,
+            });
+            const prev = comments.find(c => c.user.type === 'Bot' && c.body.includes(MARKER));
+
+            if (missing.length === 0) {
+              if (prev) {
+                const done = `${MARKER}\nThanks for updating the PR description. Basic template checks passed.`;
+                if (prev.body !== done) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: prev.id, body: done });
+                }
+              }
+              return;
+            }
+
+            const text = [
+              MARKER,
+              'Thanks for contributing to **laravel-rust-filemanager**! Please update the PR description:',
+              '',
+              ...missing.map(m => `- ${m}`),
+            ].join('\n');
+
+            if (!prev) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: text });
+            } else if (prev.body !== text) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: prev.id, body: text });
+            }

@@ -1,0 +1,23 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax"],
+  "statusCheck": true,
+  "ignorePatterns": "target/**\ndocs/port/**\nCargo.lock",
+  "instructions": "Review changes for laravel-rust-filemanager (Rust Edition 2024 crate with #![forbid(unsafe_code)] and #![warn(missing_docs)]). Prioritize ACL/anti-existence-oracle ordering, path normalization & XSS/presigned-URL security, PathLockRegistry deadlock safety, parameterized SQL queries, zero unwrap()/expect() in production code, and keeping files under 1,500 lines.",
+  "customContext": {
+    "rules": [
+      {
+        "rule": "Keep #![forbid(unsafe_code)] and #![warn(missing_docs)] intact; avoid unwrap()/expect() in production code.",
+        "scope": ["src/**/*.rs"]
+      },
+      {
+        "rule": "Always enforce ACL and hidden_files checks before resolve_disk, storage existence queries, or emitting domain events.",
+        "scope": ["src/**/*.rs"]
+      },
+      {
+        "rule": "Ensure code compiles and passes clippy/tests with both --no-default-features and --all-features.",
+        "scope": ["src/**/*.rs", "tests/**/*.rs", "Cargo.toml"]
+      }
+    ]
+  }
+}

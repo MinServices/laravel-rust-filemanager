@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  path_filters:
+    - "!target/**"
+    - "!docs/port/**"
+  path_instructions:
+    - path: "src/**/*.rs"
+      instructions: |
+        Enforce `#![forbid(unsafe_code)]`, `#![warn(missing_docs)]`, and zero `unwrap()` / `expect()` in production code outside tests.
+        Verify anti-existence-oracle ordering: ACL and `hidden_files` checks must run before `resolve_disk`, filesystem lookups, or firing domain events.
+        Verify `PathLockRegistry` locking covers both primary and fallback backing identities for `DiskConfig::ReadThrough`.
+        Flag any path traversal, XSS/compound-extension bypass, or unredacted local error/path leakage when `APP_DEBUG != true`.
+        Keep each `.rs` file modular and under 1,500 lines with shallow nesting (<= 3 levels, prefer early-return guard clauses).
+    - path: "tests/**/*.rs"
+      instructions: |
+        Ensure integration tests use case-sensitive paths compatible with Linux CI and never weaken security assertions or add `#[ignore]` to hide failures.
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+
+chat:
+  auto_reply: true
