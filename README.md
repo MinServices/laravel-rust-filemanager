@@ -6,7 +6,7 @@
 
 A backend file manager package for **Laravel for Rust (`laravel-rust`)** providing multi-disk file and folder management, uploads/downloads/streaming, presigned URLs, wildcard ACL, image thumbnails & previews, zip archives, domain events, and optional SQL persistence.
 
-> Maintained by **MinServices** (independent community package, not affiliated with Laravel LLC). Requires **Rust `>= 1.99`** and **`laravel-rust 0.4.0`**.
+> Maintained by **MinServices** (independent community package, not affiliated with Laravel LLC). Requires **Rust `>= 1.99`** and **`laravel-rust 0.7`**.
 
 ---
 
@@ -32,8 +32,8 @@ Or add to `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust = "0.4.0"
-laravel-rust-filemanager = "0.3.2"
+laravel-rust = "0.7"
+laravel-rust-filemanager = "0.4.0"
 ```
 
 ### Feature Flags

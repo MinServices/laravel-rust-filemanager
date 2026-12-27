@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+### Changed
+- Upgrade `laravel-rust` dependency from `0.4.0` to `0.7` for both library and test builds.
+
 ## [0.3.2] - 2026-12-21
 
 ### Maintenance
